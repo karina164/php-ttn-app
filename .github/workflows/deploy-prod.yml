@@ -1,0 +1,60 @@
+name: Deploy to Prod
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AZURE_WEBAPP_NAME: php-ttn-app-prod
+  RESOURCE_GROUP: rg-php-ttn-app
+  SLOT_NAME: staging
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build deployment package
+        run: |
+          rm -rf build/azure-wwwroot deploy.zip
+          mkdir -p build/azure-wwwroot
+          cp -r public/. build/azure-wwwroot/
+          cp -r src build/azure-wwwroot/
+          cp composer.json build/azure-wwwroot/
+          cd build/azure-wwwroot && zip -r ../../../deploy.zip .
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy to staging slot
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.AZURE_WEBAPP_NAME }}
+          slot-name: ${{ env.SLOT_NAME }}
+          package: deploy.zip
+          clean: true
+          restart: true
+
+      - name: Swap staging into production
+        run: |
+          az webapp deployment slot swap \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --name ${{ env.AZURE_WEBAPP_NAME }} \
+            --slot ${{ env.SLOT_NAME }} \
+            --target-slot production
+
+      - name: Deployment summary
+        run: |
+          echo "Deployed to production slot on ${{ env.AZURE_WEBAPP_NAME }}"
